@@ -11,7 +11,6 @@ closed_eye_frames = 0
 total_frames = 0
 
 start_time = time.time()
-show_processed = False
 
 # --- Mediapipe ---
 mp_drawing = mp.solutions.drawing_utils
@@ -27,7 +26,8 @@ face_mesh = mp_face_mesh.FaceMesh(
 
 # --- Config ---
 EAR_THRESHOLD = 0.20
-CONSECUTIVE_FRAMES =20
+CONSECUTIVE_FRAMES = 20
+
 # --- Alarm ---
 pygame.mixer.init()
 try:
@@ -62,25 +62,37 @@ while cap.isOpened():
 
     # --- CLAHE ---
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     enhanced = clahe.apply(gray)
-    processed_frame = cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR)
 
-    # --- Time toggle ---
+    # --- Edge Detection (with blur) ---
+    blur = cv2.GaussianBlur(enhanced, (5, 5), 0)
+    edges = cv2.Canny(blur, 50, 150)
+
+    # Convert edges to 3-channel
+    edges_colored = cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)
+
+    # --- Combine CLAHE + edges ---
+    processed_frame = cv2.addWeighted(
+        cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR), 0.9,
+        edges_colored, 0.1,
+        0
+    )
+
+    # --- Toggle Original / Processed ---
     current_time = time.time()
     if int(current_time - start_time) % 20 < 10:
-        show_processed = False
         base_frame = frame.copy()
         label = "Original"
     else:
-        show_processed = True
         base_frame = processed_frame.copy()
-        label = "Processed (CLAHE)"
+        label = "Processed (CLAHE + Edges)"
 
-    rgb_frame = cv2.cvtColor(processed_frame, cv2.COLOR_BGR2RGB)
+    # ✅ IMPORTANT: Use ORIGINAL frame for detection
+    rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     results = face_mesh.process(rgb_frame)
 
-    display_frame = base_frame.copy()   # ✅ Always defined
+    display_frame = base_frame.copy()
 
     if results.multi_face_landmarks:
         for face_landmarks in results.multi_face_landmarks:
@@ -101,7 +113,7 @@ while cap.isOpened():
 
             smooth_ear = sum(ear_history) / len(ear_history)
 
-            # --- Alert ---
+            # --- Drowsiness Alert ---
             if smooth_ear < EAR_THRESHOLD:
                 frame_counter += 1
                 if frame_counter >= CONSECUTIVE_FRAMES:
@@ -124,7 +136,7 @@ while cap.isOpened():
 
             perclos = (closed_eye_frames / total_frames) * 100 if total_frames > 0 else 0
 
-            # --- Draw ---
+            # --- Display Metrics ---
             cv2.putText(display_frame, f"EAR: {smooth_ear:.2f}",
                         (30, 30), cv2.FONT_HERSHEY_SIMPLEX,
                         0.7, (0, 255, 0), 2)
@@ -133,6 +145,7 @@ while cap.isOpened():
                         (30, 60), cv2.FONT_HERSHEY_SIMPLEX,
                         0.7, (255, 255, 0), 2)
 
+            # --- Draw Face Mesh ---
             mp_drawing.draw_landmarks(
                 display_frame,
                 face_landmarks,
@@ -143,25 +156,24 @@ while cap.isOpened():
 
     # --- Label ---
     cv2.putText(display_frame, label, (30, 100),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
-    # --- Resize for uniform display ---
+    # --- Resize for comparison ---
     orig_small = cv2.resize(frame, (400, 300))
     proc_small = cv2.resize(processed_frame, (400, 300))
 
-    # --- Add labels ---
     cv2.putText(orig_small, "Original", (10, 25),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,0), 2)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
 
-    cv2.putText(proc_small, "CLAHE Processed", (10, 25),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
+    cv2.putText(proc_small, "CLAHE + Edges", (10, 25),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
-    # --- Combine side by side ---
     comparison = np.hstack((orig_small, proc_small))
 
-    # --- Show comparison window ---
+    # --- Show Windows ---
     cv2.imshow("Comparison View", comparison)
-    cv2.imshow('Drowsiness Detector', display_frame)
+    cv2.imshow("Drowsiness Detector", display_frame)
+    # cv2.imshow("Edges", edges)
 
     if cv2.waitKey(1) & 0xFF == ord('q'):
         break
